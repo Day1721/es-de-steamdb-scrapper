@@ -2,6 +2,8 @@ package com.esde.steamscraper.data.remote
 
 import com.esde.steamscraper.data.model.AssetCandidate
 import com.esde.steamscraper.data.model.MediaType
+import com.esde.steamscraper.data.model.SelectableScreenshot
+import com.esde.steamscraper.data.model.SelectableTrailer
 import com.esde.steamscraper.data.model.SteamGameMetadata
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -161,8 +163,11 @@ class SteamApiClient(
         val players = mapPlayerCategories(item.categories?.supportedPlayerCategoryIds.orEmpty())
 
         val mediaCandidates = buildMediaCandidates(appId, item, language)
+        val selectableScreenshots = buildSelectableScreenshots(item)
+        val selectableTrailers = buildSelectableTrailers(item)
 
         val firstTrailer = item.trailers?.highlights?.firstOrNull()
+            ?: item.trailers?.otherTrailers?.firstOrNull()
         val adaptiveHlsUrl = firstTrailer?.adaptiveTrailers
             ?.firstOrNull { it.encoding.equals("hls_h264", ignoreCase = true) }
             ?.cdnPath
@@ -183,9 +188,82 @@ class SteamApiClient(
             genre = fallbackGenre,
             players = players,
             mediaCandidates = mediaCandidates,
+            screenshots = selectableScreenshots,
+            trailers = selectableTrailers,
             adaptiveTrailerHlsUrl = adaptiveHlsUrl,
             trailerMovieId = trailerMovieId
         )
+    }
+
+    private fun buildSelectableScreenshots(item: StoreItemDto): List<SelectableScreenshot> {
+        val combined = (item.screenshots?.allAgesScreenshots.orEmpty() +
+            item.screenshots?.matureContentScreenshots.orEmpty())
+            .distinctBy { it.filename }
+            .sortedBy { it.ordinal }
+
+        return combined.mapIndexedNotNull { idx, shot ->
+            val raw = shot.filename?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapIndexedNotNull null
+            val fullUrl = if (raw.startsWith("http://") || raw.startsWith("https://")) {
+                raw
+            } else {
+                "$assetCdnBaseUrl/${raw.trimStart('/')}"
+            }
+            val noQuery = fullUrl.substringBefore('?')
+            val query = fullUrl.substringAfter('?', "")
+            val ext = noQuery.substringAfterLast('.', "jpg").lowercase().ifEmpty { "jpg" }
+            val thumbUrl = if (noQuery.endsWith(".jpg", ignoreCase = true) && !noQuery.endsWith(".600x338.jpg", ignoreCase = true)) {
+                val base = noQuery.removeSuffix(".jpg") + ".600x338.jpg"
+                if (query.isNotEmpty()) "$base?$query" else base
+            } else {
+                fullUrl
+            }
+            SelectableScreenshot(
+                ordinal = if (shot.ordinal > 0) shot.ordinal else idx + 1,
+                fullUrl = fullUrl,
+                thumbnailUrl = thumbUrl,
+                extension = ext
+            )
+        }
+    }
+
+    private fun buildSelectableTrailers(item: StoreItemDto): List<SelectableTrailer> {
+        val all = item.trailers?.highlights.orEmpty() + item.trailers?.otherTrailers.orEmpty()
+        return all.mapIndexedNotNull { idx, trailer ->
+            val candidates = buildList {
+                val mp4 = trailer.microtrailer.firstOrNull {
+                    it.type.equals("video/mp4", ignoreCase = true) ||
+                        it.filename.orEmpty().endsWith(".mp4", ignoreCase = true)
+                }
+                mp4?.filename?.trim()?.takeIf { it.isNotEmpty() }?.let { fn ->
+                    add(AssetCandidate("$videoCdnBaseUrl/${fn.trimStart('/')}", "mp4"))
+                }
+                val webm = trailer.microtrailer.firstOrNull {
+                    it.type.equals("video/webm", ignoreCase = true) ||
+                        it.filename.orEmpty().endsWith(".webm", ignoreCase = true)
+                }
+                webm?.filename?.trim()?.takeIf { it.isNotEmpty() }?.let { fn ->
+                    add(AssetCandidate("$videoCdnBaseUrl/${fn.trimStart('/')}", "webm"))
+                }
+            }.distinctBy { it.url }
+
+            if (candidates.isEmpty()) return@mapIndexedNotNull null
+
+            val rawThumb = trailer.screenshotMedium?.trim()?.takeIf { it.isNotEmpty() }
+                ?: trailer.screenshotFull?.trim()?.takeIf { it.isNotEmpty() }
+            val thumbUrl = rawThumb?.let { raw ->
+                when {
+                    raw.startsWith("http://") || raw.startsWith("https://") -> raw
+                    raw.startsWith("steam/") -> "$assetCdnBaseUrl/$raw"
+                    else -> "$assetCdnBaseUrl/steam/apps/${raw.trimStart('/')}"
+                }
+            }
+
+            SelectableTrailer(
+                name = trailer.trailerName?.trim()?.takeIf { it.isNotEmpty() } ?: "Trailer ${idx + 1}",
+                thumbnailUrl = thumbUrl,
+                candidates = candidates
+            )
+        }
     }
 
     private fun buildMediaCandidates(

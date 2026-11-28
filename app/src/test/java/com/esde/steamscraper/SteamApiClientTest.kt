@@ -79,7 +79,8 @@ class SteamApiClientTest {
                     },
                     "screenshots": {
                       "all_ages_screenshots": [
-                        {"filename": "steam/apps/2358720/ss_one.jpg?t=1", "ordinal": 1}
+                        {"filename": "steam/apps/2358720/ss_one.jpg?t=1", "ordinal": 1},
+                        {"filename": "steam/apps/2358720/ss_two.jpg?t=1", "ordinal": 2}
                       ]
                     },
                     "trailers": {
@@ -93,7 +94,17 @@ class SteamApiClientTest {
                           "adaptive_trailers": [
                             {"cdn_path": "2358720/743632/hash/1750812851/hls_264_master.m3u8", "encoding": "hls_h264"}
                           ],
+                          "screenshot_medium": "256999111/movie.293x165.jpg",
                           "screenshot_full": "256999111/movie_full.jpg"
+                        }
+                      ],
+                      "other_trailers": [
+                        {
+                          "trailer_name": "Gameplay Showcase",
+                          "microtrailer": [
+                            {"filename": "2358720/743633/hash/1750812852/microtrailer.mp4", "type": "video/mp4"}
+                          ],
+                          "screenshot_medium": "256999112/movie.293x165.jpg"
                         }
                       ]
                     }
@@ -148,6 +159,20 @@ class SteamApiClientTest {
         assertEquals(
             "https://video.akamai.steamstatic.com/store_trailers/2358720/743632/hash/1750812851/microtrailer.mp4",
             meta.mediaCandidates[MediaType.VIDEO]?.first()?.url
+        )
+
+        // Verify selectable screenshot gallery & trailer picker options
+        assertEquals(2, meta.screenshots.size)
+        assertEquals(
+            "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/2358720/ss_two.600x338.jpg?t=1",
+            meta.screenshots[1].thumbnailUrl
+        )
+        assertEquals(2, meta.trailers.size)
+        assertEquals("Launch Trailer", meta.trailers[0].name)
+        assertEquals("Gameplay Showcase", meta.trailers[1].name)
+        assertEquals(
+            "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/256999112/movie.293x165.jpg",
+            meta.trailers[1].thumbnailUrl
         )
     }
 

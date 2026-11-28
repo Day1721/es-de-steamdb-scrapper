@@ -6,19 +6,25 @@ import android.os.Environment
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.esde.steamscraper.data.esde.EsDeMiximageGenerator
 import com.esde.steamscraper.data.esde.EsDePathResolver
 import com.esde.steamscraper.data.esde.GamelistXmlManager
 import com.esde.steamscraper.data.esde.SteamRomScanner
+import com.esde.steamscraper.data.model.AssetCandidate
 import com.esde.steamscraper.data.model.MediaType
 import com.esde.steamscraper.data.model.ResolvedEsDePaths
 import com.esde.steamscraper.data.model.ScrapeProgress
 import com.esde.steamscraper.data.model.ScrapeSettings
+import com.esde.steamscraper.data.model.SelectableScreenshot
+import com.esde.steamscraper.data.model.SelectableTrailer
 import com.esde.steamscraper.data.model.SteamRomEntry
 import com.esde.steamscraper.data.prefs.PreferencesRepository
+import com.esde.steamscraper.data.remote.DownloadOutcome
 import com.esde.steamscraper.data.remote.MediaDownloader
 import com.esde.steamscraper.data.remote.SteamApiClient
 import com.esde.steamscraper.data.remote.SteamGridDbClient
 import com.esde.steamscraper.domain.ScrapeOrchestrator
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +35,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
+
+data class MediaPickerState(
+    val entry: SteamRomEntry,
+    val regionLabel: String,
+    val isLoading: Boolean = true,
+    val error: String? = null,
+    val screenshots: List<SelectableScreenshot> = emptyList(),
+    val trailers: List<SelectableTrailer> = emptyList(),
+    val isApplying: Boolean = false,
+    val statusMessage: String? = null
+)
 
 data class ScraperUiState(
     val hasStoragePermission: Boolean = false,
@@ -41,7 +58,8 @@ data class ScraperUiState(
     val isScraping: Boolean = false,
     val progress: ScrapeProgress? = null,
     val logs: List<String> = emptyList(),
-    val statusBanner: String? = null
+    val statusBanner: String? = null,
+    val mediaPicker: MediaPickerState? = null
 ) {
     val filteredRoms: List<SteamRomEntry>
         get() {
@@ -71,13 +89,19 @@ class ScraperViewModel(application: Application) : AndroidViewModel(application)
         .followRedirects(true)
         .build()
 
+    private val steamApiClient = SteamApiClient(httpClient)
+    private val steamGridDbClient = SteamGridDbClient(httpClient)
+    private val mediaDownloader = MediaDownloader(httpClient)
+    private val miximageGenerator = EsDeMiximageGenerator()
+
     private val orchestrator = ScrapeOrchestrator(
-        steamApiClient = SteamApiClient(httpClient),
-        steamGridDbClient = SteamGridDbClient(httpClient),
-        mediaDownloader = MediaDownloader(httpClient),
+        steamApiClient = steamApiClient,
+        steamGridDbClient = steamGridDbClient,
+        mediaDownloader = mediaDownloader,
         gamelistXmlManager = gamelistXmlManager,
         romScanner = romScanner,
-        pathResolver = pathResolver
+        pathResolver = pathResolver,
+        miximageGenerator = miximageGenerator
     )
 
     private val _uiState = MutableStateFlow(ScraperUiState())
@@ -293,5 +317,173 @@ class ScraperViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         rescanRoms(preserveSelection = true)
+    }
+
+    fun openMediaPicker(entry: SteamRomEntry) {
+        val appId = entry.appId ?: return
+        val settings = _uiState.value.settings
+        val region = settings.regionFor(entry.relativePath)
+        val language = settings.languageFor(entry.relativePath)
+
+        _uiState.update {
+            it.copy(
+                mediaPicker = MediaPickerState(
+                    entry = entry,
+                    regionLabel = "$region/$language",
+                    isLoading = true
+                )
+            )
+        }
+
+        viewModelScope.launch {
+            try {
+                val metaMap = steamApiClient.fetchBatchMetadata(
+                    appIds = listOf(appId),
+                    language = language,
+                    countryCode = region
+                )
+                val meta = metaMap[appId]
+                if (meta == null) {
+                    _uiState.update { state ->
+                        state.copy(
+                            mediaPicker = state.mediaPicker?.copy(
+                                isLoading = false,
+                                error = "Steam Store did not return data for AppID $appId [$region/$language]"
+                            )
+                        )
+                    }
+                } else {
+                    _uiState.update { state ->
+                        state.copy(
+                            mediaPicker = state.mediaPicker?.copy(
+                                isLoading = false,
+                                screenshots = meta.screenshots,
+                                trailers = meta.trailers
+                            )
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                _uiState.update { state ->
+                    state.copy(
+                        mediaPicker = state.mediaPicker?.copy(
+                            isLoading = false,
+                            error = "Failed to load Steam media: ${e.message}"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissMediaPicker() {
+        _uiState.update { it.copy(mediaPicker = null) }
+    }
+
+    fun applyPickedScreenshot(screenshot: SelectableScreenshot) {
+        val picker = _uiState.value.mediaPicker ?: return
+        val paths = _uiState.value.resolvedPaths ?: return
+        val settings = _uiState.value.settings
+        if (picker.isApplying) return
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    mediaPicker = it.mediaPicker?.copy(
+                        isApplying = true,
+                        statusMessage = "Downloading screenshot #${screenshot.ordinal}..."
+                    )
+                )
+            }
+            val (resultMsg, addedMedia) = withContext<Pair<String, Set<MediaType>>>(Dispatchers.IO) {
+                val outcome = mediaDownloader.downloadFirstAvailable(
+                    candidates = listOf(AssetCandidate(screenshot.fullUrl, screenshot.extension)),
+                    mediaSteamDir = paths.mediaSteamDir,
+                    mediaType = MediaType.SCREENSHOT,
+                    stem = picker.entry.stem
+                )
+                when (outcome) {
+                    is DownloadOutcome.Failed -> "Download failed: ${outcome.reason}" to emptySet()
+                    is DownloadOutcome.Success -> {
+                        val added = mutableSetOf(MediaType.SCREENSHOT)
+                        val shouldUpdateMix = settings.scrapeMiximages ||
+                            romScanner.findExistingMediaFile(paths.mediaSteamDir, MediaType.MIXIMAGE, picker.entry.stem) != null
+                        if (shouldUpdateMix) {
+                            val config = pathResolver.parseMiximageConfig(File(paths.esDeDir, "settings/es_settings.xml"))
+                            when (val mix = miximageGenerator.generate(paths.mediaSteamDir, picker.entry.stem, config)) {
+                                is EsDeMiximageGenerator.Result.Success -> {
+                                    added.add(MediaType.MIXIMAGE)
+                                    "Saved screenshot #${screenshot.ordinal} & regenerated miximage!" to added.toSet()
+                                }
+                                is EsDeMiximageGenerator.Result.Skipped ->
+                                    "Saved screenshot #${screenshot.ordinal} (miximage skipped: ${mix.reason})" to added.toSet()
+                                is EsDeMiximageGenerator.Result.Failed ->
+                                    "Saved screenshot #${screenshot.ordinal} (miximage failed: ${mix.reason})" to added.toSet()
+                            }
+                        } else {
+                            "Saved screenshot #${screenshot.ordinal}!" to added.toSet()
+                        }
+                    }
+                }
+            }
+            _uiState.update { state ->
+                val updatedRoms = if (addedMedia.isEmpty()) state.roms else state.roms.map { rom ->
+                    if (rom.relativePath == picker.entry.relativePath) {
+                        rom.copy(existingMedia = rom.existingMedia + addedMedia)
+                    } else rom
+                }
+                state.copy(
+                    roms = updatedRoms,
+                    mediaPicker = state.mediaPicker?.copy(
+                        isApplying = false,
+                        statusMessage = resultMsg
+                    ),
+                    logs = (state.logs + "[PICK] ${picker.entry.displayName}: $resultMsg").takeLast(300)
+                )
+            }
+        }
+    }
+
+    fun applyPickedTrailer(trailer: SelectableTrailer) {
+        val picker = _uiState.value.mediaPicker ?: return
+        val paths = _uiState.value.resolvedPaths ?: return
+        if (picker.isApplying) return
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    mediaPicker = it.mediaPicker?.copy(
+                        isApplying = true,
+                        statusMessage = "Downloading trailer: ${trailer.name}..."
+                    )
+                )
+            }
+            val (resultMsg, addedVideo) = withContext(Dispatchers.IO) {
+                when (val outcome = mediaDownloader.downloadFirstAvailable(
+                    candidates = trailer.candidates,
+                    mediaSteamDir = paths.mediaSteamDir,
+                    mediaType = MediaType.VIDEO,
+                    stem = picker.entry.stem
+                )) {
+                    is DownloadOutcome.Success -> "Saved trailer: ${trailer.name}" to true
+                    is DownloadOutcome.Failed -> "Trailer download failed: ${outcome.reason}" to false
+                }
+            }
+            _uiState.update { state ->
+                val updatedRoms = if (!addedVideo) state.roms else state.roms.map { rom ->
+                    if (rom.relativePath == picker.entry.relativePath) {
+                        rom.copy(existingMedia = rom.existingMedia + MediaType.VIDEO)
+                    } else rom
+                }
+                state.copy(
+                    roms = updatedRoms,
+                    mediaPicker = state.mediaPicker?.copy(
+                        isApplying = false,
+                        statusMessage = resultMsg
+                    ),
+                    logs = (state.logs + "[PICK] ${picker.entry.displayName}: $resultMsg").takeLast(300)
+                )
+            }
+        }
     }
 }

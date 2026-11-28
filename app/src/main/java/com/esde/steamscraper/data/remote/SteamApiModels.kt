@@ -127,7 +127,8 @@ data class StoreScreenshotItemDto(
 
 @Serializable
 data class StoreTrailersDto(
-    val highlights: List<StoreTrailerItemDto> = emptyList()
+    val highlights: List<StoreTrailerItemDto> = emptyList(),
+    @SerialName("other_trailers") val otherTrailers: List<StoreTrailerItemDto> = emptyList()
 )
 
 @Serializable
@@ -135,6 +136,7 @@ data class StoreTrailerItemDto(
     @SerialName("trailer_name") val trailerName: String? = null,
     val microtrailer: List<StoreMicrotrailerDto> = emptyList(),
     @SerialName("adaptive_trailers") val adaptiveTrailers: List<StoreAdaptiveTrailerDto> = emptyList(),
+    @SerialName("screenshot_medium") val screenshotMedium: String? = null,
     @SerialName("screenshot_full") val screenshotFull: String? = null
 )
 

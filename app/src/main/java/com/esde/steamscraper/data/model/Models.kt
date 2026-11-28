@@ -267,6 +267,19 @@ data class AssetCandidate(
     val extension: String
 )
 
+data class SelectableScreenshot(
+    val ordinal: Int,
+    val fullUrl: String,
+    val thumbnailUrl: String,
+    val extension: String
+)
+
+data class SelectableTrailer(
+    val name: String,
+    val thumbnailUrl: String?,
+    val candidates: List<AssetCandidate>
+)
+
 data class SteamGameMetadata(
     val appId: Long,
     val name: String,
@@ -278,6 +291,8 @@ data class SteamGameMetadata(
     val genre: String? = null,
     val players: String? = null,
     val mediaCandidates: Map<MediaType, List<AssetCandidate>> = emptyMap(),
+    val screenshots: List<SelectableScreenshot> = emptyList(),
+    val trailers: List<SelectableTrailer> = emptyList(),
     // Reserved for future full-trailer HLS/480p support
     val adaptiveTrailerHlsUrl: String? = null,
     val trailerMovieId: Long? = null

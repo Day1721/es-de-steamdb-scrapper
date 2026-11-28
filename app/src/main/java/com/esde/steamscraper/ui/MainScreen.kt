@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,6 +20,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +34,8 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -55,6 +61,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -78,6 +86,8 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.esde.steamscraper.data.model.MediaType
 import com.esde.steamscraper.data.model.ScrapeSettings
+import com.esde.steamscraper.data.model.SelectableScreenshot
+import com.esde.steamscraper.data.model.SelectableTrailer
 import com.esde.steamscraper.data.model.SteamRegions
 import com.esde.steamscraper.data.model.SteamRomEntry
 import com.esde.steamscraper.ui.theme.SteamAmber
@@ -100,6 +110,10 @@ fun MainScreen(
     onSearchQueryChange: (String) -> Unit,
     onToggleGame: (String) -> Unit,
     onSetGameRegion: (relativePath: String, regionCode: String?) -> Unit,
+    onOpenMediaPicker: (SteamRomEntry) -> Unit,
+    onDismissMediaPicker: () -> Unit,
+    onApplyPickedScreenshot: (SelectableScreenshot) -> Unit,
+    onApplyPickedTrailer: (SelectableTrailer) -> Unit,
     onSelectAll: () -> Unit,
     onSelectMissing: () -> Unit,
     onClearSelection: () -> Unit,
@@ -201,7 +215,9 @@ fun MainScreen(
                 item(key = "scanning_indicator") {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
-            } else if (state.filteredRoms.isEmpty()) {
+            }
+
+            if (state.filteredRoms.isEmpty() && !state.isScanning) {
                 item(key = "empty_state") {
                     EmptyGamesCard(
                         romsDirPath = state.resolvedPaths?.romsSteamDir?.path ?: "/storage/emulated/0/ROMs/steam",
@@ -220,7 +236,8 @@ fun MainScreen(
                         selected = entry.relativePath in state.selectedRelativePaths,
                         enabled = !state.isScraping && entry.appId != null,
                         onToggle = { onToggleGame(entry.relativePath) },
-                        onOpenRegionPicker = { regionPickerEntry = entry }
+                        onOpenRegionPicker = { regionPickerEntry = entry },
+                        onOpenMediaPicker = { onOpenMediaPicker(entry) }
                     )
                 }
             }
@@ -248,6 +265,15 @@ fun MainScreen(
                 regionPickerEntry = null
             },
             onDismiss = { regionPickerEntry = null }
+        )
+    }
+
+    state.mediaPicker?.let { picker ->
+        MediaPickerDialog(
+            picker = picker,
+            onPickScreenshot = onApplyPickedScreenshot,
+            onPickTrailer = onApplyPickedTrailer,
+            onDismiss = onDismissMediaPicker
         )
     }
 }
@@ -512,7 +538,8 @@ private fun GameRowCard(
     selected: Boolean,
     enabled: Boolean,
     onToggle: () -> Unit,
-    onOpenRegionPicker: () -> Unit
+    onOpenRegionPicker: () -> Unit,
+    onOpenMediaPicker: () -> Unit
 ) {
     val effectiveRegion = settings.regionFor(entry.relativePath)
     val isCustomRegion = settings.hasCustomRegion(entry.relativePath)
@@ -541,7 +568,8 @@ private fun GameRowCard(
                 modifier = Modifier
                     .size(width = 44.dp, height = 64.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xFF0B1117)),
+                    .background(Color(0xFF0B1117))
+                    .clickable(enabled = enabled, onClick = onOpenMediaPicker),
                 contentAlignment = Alignment.Center
             ) {
                 if (entry.coverFile != null) {
@@ -578,12 +606,21 @@ private fun GameRowCard(
                         modifier = Modifier.weight(1f).padding(end = 6.dp)
                     )
                     if (entry.appId != null) {
-                        RegionChip(
-                            regionCode = effectiveRegion,
-                            isCustom = isCustomRegion,
-                            enabled = enabled,
-                            onClick = onOpenRegionPicker
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            MediaPickerChip(
+                                enabled = enabled,
+                                onClick = onOpenMediaPicker
+                            )
+                            RegionChip(
+                                regionCode = effectiveRegion,
+                                isCustom = isCustomRegion,
+                                enabled = enabled,
+                                onClick = onOpenRegionPicker
+                            )
+                        }
                     }
                 }
                 if (entry.appId != null) {
@@ -623,6 +660,250 @@ private fun GameRowCard(
             }
         }
     }
+}
+
+@Composable
+private fun MediaPickerChip(
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Default.PhotoLibrary,
+            contentDescription = "Choose screenshot or trailer",
+            tint = SteamTextMuted,
+            modifier = Modifier.size(12.dp)
+        )
+        Text(
+            text = "Media",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = SteamTextMuted
+        )
+    }
+}
+
+@Composable
+private fun MediaPickerDialog(
+    picker: MediaPickerState,
+    onPickScreenshot: (SelectableScreenshot) -> Unit,
+    onPickTrailer: (SelectableTrailer) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var selectedTab by rememberSaveable { mutableStateOf(0) }
+
+    AlertDialog(
+        onDismissRequest = { if (!picker.isApplying) onDismiss() },
+        title = {
+            Column {
+                Text("Choose Steam Media")
+                Text(
+                    text = "${picker.entry.displayName} (${picker.entry.appId}) · ${picker.regionLabel}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SteamTextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(420.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TabRow(selectedTabIndex = selectedTab) {
+                    Tab(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        text = { Text("Screenshots (${picker.screenshots.size})") }
+                    )
+                    Tab(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        text = { Text("Trailers (${picker.trailers.size})") }
+                    )
+                }
+
+                if (picker.isLoading || picker.isApplying) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+
+                picker.statusMessage?.let { msg ->
+                    val isError = msg.contains("failed", ignoreCase = true)
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isError) SteamRed else SteamGreen
+                    )
+                }
+
+                picker.error?.let { err ->
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SteamRed
+                    )
+                }
+
+                if (!picker.isLoading && picker.error == null) {
+                    if (selectedTab == 0) {
+                        if (picker.screenshots.isEmpty()) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("No screenshots available on Steam", color = SteamTextMuted)
+                            }
+                        } else {
+                            Text(
+                                text = "Tap a screenshot to download it (automatically updates miximage if enabled).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SteamTextMuted
+                            )
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(2),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                items(picker.screenshots, key = { it.fullUrl }) { shot ->
+                                    Card(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(enabled = !picker.isApplying) {
+                                                onPickScreenshot(shot)
+                                            },
+                                        colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1117))
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .aspectRatio(16f / 9f)
+                                        ) {
+                                            AsyncImage(
+                                                model = shot.thumbnailUrl,
+                                                contentDescription = "Screenshot #${shot.ordinal}",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomEnd)
+                                                    .padding(4.dp)
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .background(Color.Black.copy(alpha = 0.72f))
+                                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                                            ) {
+                                                Text(
+                                                    text = "#${shot.ordinal}",
+                                                    fontSize = 10.sp,
+                                                    color = Color.White,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        if (picker.trailers.isEmpty()) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("No microtrailers available on Steam", color = SteamTextMuted)
+                            }
+                        } else {
+                            Text(
+                                text = "Tap a trailer to download its microtrailer video.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SteamTextMuted
+                            )
+                            LazyColumn(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                items(picker.trailers) { trailer ->
+                                    Card(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(enabled = !picker.isApplying) {
+                                                onPickTrailer(trailer)
+                                            },
+                                        colors = CardDefaults.cardColors(containerColor = SteamSurfaceHigh)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(96.dp)
+                                                    .aspectRatio(16f / 9f)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(Color(0xFF0B1117)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (trailer.thumbnailUrl != null) {
+                                                    AsyncImage(
+                                                        model = trailer.thumbnailUrl,
+                                                        contentDescription = trailer.name,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        Icons.Default.Movie,
+                                                        contentDescription = null,
+                                                        tint = SteamTextMuted
+                                                    )
+                                                }
+                                            }
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = trailer.name,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Spacer(Modifier.height(4.dp))
+                                                val ext = trailer.candidates.firstOrNull()?.extension?.uppercase() ?: "MP4"
+                                                Text(
+                                                    text = "Microtrailer ($ext)",
+                                                    fontSize = 11.sp,
+                                                    color = SteamBlue
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss, enabled = !picker.isApplying) {
+                Text("Close")
+            }
+        }
+    )
 }
 
 @Composable
