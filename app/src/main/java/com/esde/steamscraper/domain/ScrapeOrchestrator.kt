@@ -78,19 +78,44 @@ class ScrapeOrchestrator(
             return@flow
         }
 
+        val entriesByLocale = validEntries.groupBy {
+            settings.regionFor(it.relativePath) to settings.languageFor(it.relativePath)
+        }
+        val metadataByLocaleAndAppId = LinkedHashMap<Triple<String, String, Long>, SteamGameMetadata>()
+
         emit(
             ScrapeProgress(
                 completedGames = 0,
                 totalGames = total,
                 currentGameName = "Steam API",
-                currentAction = "Fetching metadata for $total games...",
-                logMessage = "Querying Steam IStoreBrowseService for $total AppIDs..."
+                currentAction = "Fetching metadata for $total games across ${entriesByLocale.size} region(s)...",
+                logMessage = "Querying Steam IStoreBrowseService for $total games (${entriesByLocale.keys.joinToString(", ") { "${it.first}/${it.second}" }})..."
             )
         )
 
-        val appIds = validEntries.mapNotNull { it.appId }.distinct()
-        val metadataByAppId = try {
-            steamApiClient.fetchBatchMetadata(appIds, language = settings.language)
+        try {
+            for ((locale, localeEntries) in entriesByLocale) {
+                currentCoroutineContext().ensureActive()
+                val (region, language) = locale
+                val localeAppIds = localeEntries.mapNotNull { it.appId }.distinct()
+                val batch = steamApiClient.fetchBatchMetadata(
+                    appIds = localeAppIds,
+                    language = language,
+                    countryCode = region
+                )
+                for ((id, meta) in batch) {
+                    metadataByLocaleAndAppId[Triple(region, language, id)] = meta
+                }
+                emit(
+                    ScrapeProgress(
+                        completedGames = 0,
+                        totalGames = total,
+                        currentGameName = "Steam API [$region/$language]",
+                        currentAction = "Resolved ${batch.size}/${localeAppIds.size} games for $region ($language)",
+                        logMessage = "Steam [$region/$language] returned metadata for ${batch.size} of ${localeAppIds.size} unique AppIDs."
+                    )
+                )
+            }
         } catch (e: Exception) {
             emit(
                 ScrapeProgress(
@@ -105,16 +130,6 @@ class ScrapeOrchestrator(
             return@flow
         }
 
-        emit(
-            ScrapeProgress(
-                completedGames = 0,
-                totalGames = total,
-                currentGameName = "Steam API",
-                currentAction = "Resolved ${metadataByAppId.size}/$total games",
-                logMessage = "Steam returned metadata for ${metadataByAppId.size} of ${appIds.size} unique AppIDs."
-            )
-        )
-
         val pendingXmlUpdates = LinkedHashMap<String, SteamGameMetadata>()
         val results = mutableListOf<GameScrapeResult>()
         var completed = 0
@@ -123,10 +138,12 @@ class ScrapeOrchestrator(
             for (entry in validEntries) {
                 currentCoroutineContext().ensureActive()
                 val appId = entry.appId!!
-                val baseMeta = metadataByAppId[appId]
+                val region = settings.regionFor(entry.relativePath)
+                val language = settings.languageFor(entry.relativePath)
+                val baseMeta = metadataByLocaleAndAppId[Triple(region, language, appId)]
 
                 if (baseMeta == null) {
-                    // AppID may be delisted/private on Steam Store; try SteamGridDB fallback if key is set
+                    // AppID may be delisted/private/region-locked on Steam Store; try SteamGridDB fallback if key is set
                     if (settings.steamGridDbApiKey.isNotBlank() && networkMedia.isNotEmpty()) {
                         val downloaded = mutableSetOf<MediaType>()
                         val skipped = mutableSetOf<MediaType>()
@@ -161,14 +178,14 @@ class ScrapeOrchestrator(
                                 downloadedMedia = downloaded,
                                 skippedMedia = skipped,
                                 failedMedia = failed,
-                                error = "AppID $appId not returned by Steam Store"
+                                error = "AppID $appId not returned by Steam Store [$region]"
                             )
                         )
                     } else {
                         results.add(
                             GameScrapeResult(
                                 entry = entry,
-                                error = "AppID $appId not found on Steam Store"
+                                error = "AppID $appId not found on Steam Store [$region]"
                             )
                         )
                     }
@@ -178,8 +195,8 @@ class ScrapeOrchestrator(
                             completedGames = completed,
                             totalGames = total,
                             currentGameName = entry.displayName,
-                            currentAction = "Not found on Steam Store (AppID $appId)",
-                            logMessage = "[WARN] ${entry.displayName} ($appId): not returned by Steam Store",
+                            currentAction = "Not found on Steam Store [$region] (AppID $appId)",
+                            logMessage = "[WARN] ${entry.displayName} ($appId) [$region]: not returned by Steam Store",
                             results = results.toList()
                         )
                     )
@@ -196,10 +213,10 @@ class ScrapeOrchestrator(
                             completedGames = completed,
                             totalGames = total,
                             currentGameName = entry.displayName,
-                            currentAction = "Fetching genres & metadata..."
+                            currentAction = "Fetching genres & metadata [$region]..."
                         )
                     )
-                    val officialGenres = steamApiClient.fetchOfficialGenres(appId, settings.language)
+                    val officialGenres = steamApiClient.fetchOfficialGenres(appId, language, region)
                     if (!officialGenres.isNullOrBlank()) {
                         effectiveMeta = effectiveMeta.copy(genre = officialGenres)
                     }
@@ -326,7 +343,7 @@ class ScrapeOrchestrator(
                         totalGames = total,
                         currentGameName = entry.displayName,
                         currentAction = summaryParts,
-                        logMessage = "[OK] ${entry.displayName} ($appId): $summaryParts",
+                        logMessage = "[OK] ${entry.displayName} ($appId) [$region/$language]: $summaryParts",
                         results = results.toList()
                     )
                 )

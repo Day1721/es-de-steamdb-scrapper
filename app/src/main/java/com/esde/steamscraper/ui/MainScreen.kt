@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ListAlt
 import androidx.compose.material.icons.filled.Close
@@ -28,6 +30,7 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -41,6 +44,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,6 +62,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -73,6 +78,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.esde.steamscraper.data.model.MediaType
 import com.esde.steamscraper.data.model.ScrapeSettings
+import com.esde.steamscraper.data.model.SteamRegions
 import com.esde.steamscraper.data.model.SteamRomEntry
 import com.esde.steamscraper.ui.theme.SteamAmber
 import com.esde.steamscraper.ui.theme.SteamBlue
@@ -93,6 +99,7 @@ fun MainScreen(
     onToggleOverwrite: (Boolean) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onToggleGame: (String) -> Unit,
+    onSetGameRegion: (relativePath: String, regionCode: String?) -> Unit,
     onSelectAll: () -> Unit,
     onSelectMissing: () -> Unit,
     onClearSelection: () -> Unit,
@@ -101,6 +108,7 @@ fun MainScreen(
 ) {
     var togglesExpanded by rememberSaveable { mutableStateOf(true) }
     var showLogDialog by rememberSaveable { mutableStateOf(false) }
+    var regionPickerEntry by remember { mutableStateOf<SteamRomEntry?>(null) }
 
     Scaffold(
         topBar = {
@@ -211,7 +219,8 @@ fun MainScreen(
                         settings = state.settings,
                         selected = entry.relativePath in state.selectedRelativePaths,
                         enabled = !state.isScraping && entry.appId != null,
-                        onToggle = { onToggleGame(entry.relativePath) }
+                        onToggle = { onToggleGame(entry.relativePath) },
+                        onOpenRegionPicker = { regionPickerEntry = entry }
                     )
                 }
             }
@@ -226,6 +235,19 @@ fun MainScreen(
         ScrapeLogDialog(
             logs = state.logs,
             onDismiss = { showLogDialog = false }
+        )
+    }
+
+    regionPickerEntry?.let { entry ->
+        GameRegionPickerDialog(
+            entry = entry,
+            defaultRegion = state.settings.defaultRegion,
+            currentOverride = state.settings.perGameRegions[entry.relativePath],
+            onSelectRegion = { code ->
+                onSetGameRegion(entry.relativePath, code)
+                regionPickerEntry = null
+            },
+            onDismiss = { regionPickerEntry = null }
         )
     }
 }
@@ -489,8 +511,12 @@ private fun GameRowCard(
     settings: ScrapeSettings,
     selected: Boolean,
     enabled: Boolean,
-    onToggle: () -> Unit
+    onToggle: () -> Unit,
+    onOpenRegionPicker: () -> Unit
 ) {
+    val effectiveRegion = settings.regionFor(entry.relativePath)
+    val isCustomRegion = settings.hasCustomRegion(entry.relativePath)
+
     Card(
         colors = CardDefaults.cardColors(
             containerColor = if (selected) SteamSurfaceHigh else MaterialTheme.colorScheme.surface
@@ -538,13 +564,28 @@ private fun GameRowCard(
             Spacer(Modifier.width(10.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = entry.displayName,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = entry.displayName,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 6.dp)
+                    )
+                    if (entry.appId != null) {
+                        RegionChip(
+                            regionCode = effectiveRegion,
+                            isCustom = isCustomRegion,
+                            enabled = enabled,
+                            onClick = onOpenRegionPicker
+                        )
+                    }
+                }
                 if (entry.appId != null) {
                     Text(
                         text = "AppID: ${entry.appId} · ${entry.relativePath}",
@@ -582,6 +623,128 @@ private fun GameRowCard(
             }
         }
     }
+}
+
+@Composable
+private fun RegionChip(
+    regionCode: String,
+    isCustom: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val bg = if (isCustom) SteamBlue.copy(alpha = 0.22f) else Color.Transparent
+    val borderColor = if (isCustom) SteamBlue else MaterialTheme.colorScheme.outline
+    val contentColor = if (isCustom) SteamBlue else SteamTextMuted
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(bg)
+            .border(1.dp, borderColor, RoundedCornerShape(6.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Default.Public,
+            contentDescription = "Select region",
+            tint = contentColor,
+            modifier = Modifier.size(12.dp)
+        )
+        Text(
+            text = regionCode,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = contentColor
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GameRegionPickerDialog(
+    entry: SteamRomEntry,
+    defaultRegion: String,
+    currentOverride: String?,
+    onSelectRegion: (String?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var customCode by remember { mutableStateOf(currentOverride ?: "") }
+    val normalizedCustom = SteamRegions.normalize(customCode)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text("Scrape Region")
+                Text(
+                    text = entry.displayName,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SteamTextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Overrides both storefront region & language (artwork + metadata).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SteamTextMuted
+                )
+
+                FilterChip(
+                    selected = currentOverride == null,
+                    onClick = { onSelectRegion(null) },
+                    label = { Text("Use Default ($defaultRegion)") }
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    for (region in SteamRegions.COMMON) {
+                        FilterChip(
+                            selected = currentOverride.equals(region.code, ignoreCase = true),
+                            onClick = { onSelectRegion(region.code) },
+                            label = { Text("${region.code} · ${region.label}") }
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = customCode,
+                        onValueChange = { if (it.length <= 2) customCode = it.uppercase() },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        label = { Text("Custom ISO code") },
+                        placeholder = { Text("e.g. NL, SE, UA") }
+                    )
+                    FilledTonalButton(
+                        onClick = { normalizedCustom?.let(onSelectRegion) },
+                        enabled = normalizedCustom != null
+                    ) {
+                        Text("Apply")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
+            }
+        }
+    )
 }
 
 @Composable

@@ -44,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.esde.steamscraper.data.model.SteamRegions
 import com.esde.steamscraper.ui.theme.SteamBlue
 import com.esde.steamscraper.ui.theme.SteamTextMuted
 
@@ -70,6 +71,7 @@ fun SettingsScreen(
     onPickDirectory: (target: PathTarget) -> Unit,
     onTogglePreserveUserMetadata: (Boolean) -> Unit,
     onUpdateLanguage: (String) -> Unit,
+    onUpdateDefaultRegion: (String) -> Unit,
     onUpdateSteamGridDbKey: (String) -> Unit
 ) {
     var romsSteamInput by remember { mutableStateOf(state.settings.customRomsSteamPath) }
@@ -203,6 +205,25 @@ fun SettingsScreen(
                                 selected = state.settings.language.equals(code, ignoreCase = true),
                                 onClick = { onUpdateLanguage(code) },
                                 label = { Text(label) }
+                            )
+                        }
+                    }
+
+                    Text("Default Steam Region", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = "Used for games without a custom per-game region override on the main list.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SteamTextMuted
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        for (region in SteamRegions.COMMON) {
+                            FilterChip(
+                                selected = state.settings.defaultRegion.equals(region.code, ignoreCase = true),
+                                onClick = { onUpdateDefaultRegion(region.code) },
+                                label = { Text("${region.code} · ${region.label}") }
                             )
                         }
                     }

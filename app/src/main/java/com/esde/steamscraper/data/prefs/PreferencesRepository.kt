@@ -9,8 +9,11 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.esde.steamscraper.data.model.MediaType
 import com.esde.steamscraper.data.model.ScrapeSettings
+import com.esde.steamscraper.data.model.SteamRegions
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "steam_scraper_prefs")
 
@@ -29,6 +32,8 @@ class PreferencesRepository(private val context: Context) {
             overwriteExisting = prefs[KEY_OVERWRITE_EXISTING] ?: false,
             preserveUserMetadata = prefs[KEY_PRESERVE_USER_METADATA] ?: true,
             language = prefs[KEY_LANGUAGE] ?: "english",
+            defaultRegion = SteamRegions.normalize(prefs[KEY_DEFAULT_REGION]) ?: SteamRegions.DEFAULT_CODE,
+            perGameRegions = decodeRegionsMap(prefs[KEY_PER_GAME_REGIONS]),
             steamGridDbApiKey = prefs[KEY_SGDB_API_KEY] ?: "",
             customRomsSteamPath = prefs[KEY_CUSTOM_ROMS_STEAM_PATH] ?: "",
             customEsDeDirPath = prefs[KEY_CUSTOM_ESDE_DIR_PATH] ?: "",
@@ -65,6 +70,33 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[KEY_LANGUAGE] = language.trim().ifEmpty { "english" } }
     }
 
+    suspend fun setDefaultRegion(regionCode: String) {
+        val normalized = SteamRegions.normalize(regionCode) ?: SteamRegions.DEFAULT_CODE
+        context.dataStore.edit { it[KEY_DEFAULT_REGION] = normalized }
+    }
+
+    suspend fun setGameRegion(relativePath: String, regionCode: String?) {
+        val normalized = SteamRegions.normalize(regionCode)
+        context.dataStore.edit { prefs ->
+            val current = decodeRegionsMap(prefs[KEY_PER_GAME_REGIONS]).toMutableMap()
+            if (normalized == null) {
+                current.remove(relativePath)
+            } else {
+                current[relativePath] = normalized
+            }
+            prefs[KEY_PER_GAME_REGIONS] = Json.encodeToString(current)
+        }
+    }
+
+    private fun decodeRegionsMap(raw: String?): Map<String, String> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            Json.decodeFromString<Map<String, String>>(raw)
+                .mapNotNull { (k, v) -> SteamRegions.normalize(v)?.let { k to it } }
+                .toMap()
+        }.getOrDefault(emptyMap())
+    }
+
     suspend fun setSteamGridDbApiKey(apiKey: String) {
         context.dataStore.edit { it[KEY_SGDB_API_KEY] = apiKey.trim() }
     }
@@ -93,6 +125,8 @@ class PreferencesRepository(private val context: Context) {
         private val KEY_OVERWRITE_EXISTING = booleanPreferencesKey("overwrite_existing")
         private val KEY_PRESERVE_USER_METADATA = booleanPreferencesKey("preserve_user_metadata")
         private val KEY_LANGUAGE = stringPreferencesKey("language")
+        private val KEY_DEFAULT_REGION = stringPreferencesKey("default_region")
+        private val KEY_PER_GAME_REGIONS = stringPreferencesKey("per_game_regions")
         private val KEY_SGDB_API_KEY = stringPreferencesKey("sgdb_api_key")
         private val KEY_CUSTOM_ROMS_STEAM_PATH = stringPreferencesKey("custom_roms_steam_path")
         private val KEY_CUSTOM_ESDE_DIR_PATH = stringPreferencesKey("custom_esde_dir_path")

@@ -118,6 +118,7 @@ class MainActivity : ComponentActivity() {
                         },
                         onTogglePreserveUserMetadata = viewModel::togglePreserveUserMetadata,
                         onUpdateLanguage = viewModel::updateLanguage,
+                        onUpdateDefaultRegion = viewModel::updateDefaultRegion,
                         onUpdateSteamGridDbKey = viewModel::updateSteamGridDbApiKey
                     )
                 } else {
@@ -131,6 +132,7 @@ class MainActivity : ComponentActivity() {
                         onToggleOverwrite = viewModel::toggleOverwriteExisting,
                         onSearchQueryChange = viewModel::updateSearchQuery,
                         onToggleGame = viewModel::toggleGameSelection,
+                        onSetGameRegion = viewModel::setGameRegion,
                         onSelectAll = viewModel::selectAllGames,
                         onSelectMissing = viewModel::selectMissingGames,
                         onClearSelection = viewModel::clearSelection,

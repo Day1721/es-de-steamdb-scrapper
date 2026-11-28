@@ -15,6 +15,7 @@ An Android companion app for **ES-DE (EmulationStation Desktop Edition)** that s
   - Titlescreens / Header (`titlescreens/` — Steam `header_2x`)
   - Miximages (`miximages/` — locally generated using a Kotlin port of ES-DE's MIT-licensed `MiximageGenerator`, automatically reading your `Miximage*` settings from `ES-DE/settings/es_settings.xml`)
   - Overwrite Existing & Preserve User Metadata (`favorite`, `playcount`, `lastplayed`, `hidden`, `<alternativeEmulator>`, etc.)
+- **Per-Game Region Selector:** Set a default Steam region in Settings or tap the region chip on any game row to override its storefront country code (e.g., `US`, `JP`, `PL`, `DE`, `GB`, `KR`, or any 2-letter ISO code).
 - **Keyless Official Steam APIs:** Uses Valve's `IStoreBrowseService/GetItems/v1/` (batched keyless lookup) + `store.steampowered.com/api/appdetails` (official genres) + optional **SteamGridDB** fallback via user-supplied free API key.
 - **Launchable from ES-DE:** Import `ES-DE Steam Scraper` in ES-DE via **Main Menu -> Utilities -> Import Android Apps** so you can launch it directly from ES-DE's `Android Apps` section.
 

@@ -1,6 +1,7 @@
 package com.esde.steamscraper
 
 import com.esde.steamscraper.data.model.MediaType
+import com.esde.steamscraper.data.model.ScrapeSettings
 import com.esde.steamscraper.data.remote.SteamApiClient
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
@@ -169,5 +170,65 @@ class SteamApiClientTest {
         assertEquals("1-2+", client.mapPlayerCategories(listOf(2, 1, 38)))
         assertEquals("2+", client.mapPlayerCategories(listOf(1, 36)))
         assertNull(client.mapPlayerCategories(emptyList()))
+    }
+
+    @Test
+    fun `sends per-game region country_code and language and prioritizes localized logos`() = runTest {
+        val jpJson = """
+            {
+              "response": {
+                "store_items": [
+                  {
+                    "id": 883710,
+                    "appid": 883710,
+                    "success": 1,
+                    "name": "BIOHAZARD RE:2",
+                    "assets": {
+                      "asset_url_format": "steam/apps/883710/${'$'}{FILENAME}",
+                      "library_capsule_2x": "library_600x900_japanese_2x.jpg",
+                      "header": "header_japanese.jpg"
+                    }
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        server.enqueue(MockResponse().setResponseCode(200).setBody(jpJson))
+        val batch = client.fetchBatchMetadata(listOf(883710L), language = "japanese", countryCode = "JP")
+        val browseReq = server.takeRequest()
+        val sentJson = browseReq.requestUrl?.queryParameter("input_json").orEmpty()
+        assert(sentJson.contains(""""country_code":"JP"""")) { "Expected JP in $sentJson" }
+        assert(sentJson.contains(""""language":"japanese"""")) { "Expected japanese in $sentJson" }
+
+        val meta = batch[883710L]!!
+        assertEquals("BIOHAZARD RE:2", meta.name)
+        assertEquals(
+            "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/883710/library_600x900_japanese_2x.jpg",
+            meta.mediaCandidates[MediaType.COVER]?.first()?.url
+        )
+        assertEquals(
+            "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/883710/logo_japanese_2x.png",
+            meta.mediaCandidates[MediaType.MARQUEE]?.first()?.url
+        )
+
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"883710":{"success":true,"data":{"genres":[{"id":"1","description":"アクション"}]}}}"""
+            )
+        )
+        assertEquals("アクション", client.fetchOfficialGenres(883710L, language = "japanese", countryCode = "JP"))
+        val detailsReq = server.takeRequest()
+        assertEquals("JP", detailsReq.requestUrl?.queryParameter("cc"))
+        assertEquals("japanese", detailsReq.requestUrl?.queryParameter("l"))
+
+        val settings = ScrapeSettings(
+            language = "english",
+            defaultRegion = "PL",
+            perGameRegions = mapOf("RE2.steam" to "jp")
+        )
+        assertEquals("JP", settings.regionFor("RE2.steam"))
+        assertEquals("japanese", settings.languageFor("RE2.steam"))
+        assertEquals("PL", settings.regionFor("Valheim.steam"))
+        assertEquals("english", settings.languageFor("Valheim.steam"))
     }
 }

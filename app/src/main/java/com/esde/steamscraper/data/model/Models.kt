@@ -79,6 +79,74 @@ enum class MediaType(
     ) : this(esDeFolder, badge, label, description, allowedExtensions, defaultEnabled, false)
 }
 
+data class SteamRegionOption(
+    val code: String,
+    val label: String,
+    val steamLanguage: String
+)
+
+object SteamRegions {
+    const val DEFAULT_CODE = "US"
+
+    val COMMON: List<SteamRegionOption> = listOf(
+        SteamRegionOption("US", "United States", "english"),
+        SteamRegionOption("GB", "United Kingdom", "english"),
+        SteamRegionOption("DE", "Germany", "german"),
+        SteamRegionOption("FR", "France", "french"),
+        SteamRegionOption("PL", "Poland", "polish"),
+        SteamRegionOption("ES", "Spain", "spanish"),
+        SteamRegionOption("IT", "Italy", "italian"),
+        SteamRegionOption("JP", "Japan", "japanese"),
+        SteamRegionOption("KR", "South Korea", "koreana"),
+        SteamRegionOption("CN", "China", "schinese"),
+        SteamRegionOption("TW", "Taiwan", "tchinese"),
+        SteamRegionOption("HK", "Hong Kong", "tchinese"),
+        SteamRegionOption("CA", "Canada", "english"),
+        SteamRegionOption("AU", "Australia", "english"),
+        SteamRegionOption("BR", "Brazil", "brazilian"),
+        SteamRegionOption("RU", "Russia", "russian")
+    )
+
+    private val EXTRA_LANGUAGE_MAP: Map<String, String> = mapOf(
+        "AT" to "german",
+        "CH" to "german",
+        "CZ" to "czech",
+        "DK" to "danish",
+        "NL" to "dutch",
+        "FI" to "finnish",
+        "GR" to "greek",
+        "HU" to "hungarian",
+        "ID" to "indonesian",
+        "MX" to "latam",
+        "AR" to "latam",
+        "CL" to "latam",
+        "CO" to "latam",
+        "NO" to "norwegian",
+        "PT" to "portuguese",
+        "RO" to "romanian",
+        "SE" to "swedish",
+        "TH" to "thai",
+        "TR" to "turkish",
+        "UA" to "ukrainian",
+        "VN" to "vietnamese",
+        "BG" to "bulgarian",
+        "NZ" to "english",
+        "IE" to "english",
+        "SG" to "english"
+    )
+
+    fun normalize(code: String?): String? {
+        val cleaned = code?.trim()?.uppercase().orEmpty()
+        return if (cleaned.length == 2 && cleaned.all { it in 'A'..'Z' }) cleaned else null
+    }
+
+    fun languageForRegion(code: String?): String? {
+        val norm = normalize(code) ?: return null
+        COMMON.firstOrNull { it.code == norm }?.let { return it.steamLanguage }
+        return EXTRA_LANGUAGE_MAP[norm]
+    }
+}
+
 data class ScrapeSettings(
     val scrapeMetadata: Boolean = true,
     val scrapeCovers: Boolean = true,
@@ -91,11 +159,36 @@ data class ScrapeSettings(
     val overwriteExisting: Boolean = false,
     val preserveUserMetadata: Boolean = true,
     val language: String = "english",
+    val defaultRegion: String = SteamRegions.DEFAULT_CODE,
+    val perGameRegions: Map<String, String> = emptyMap(), // relativePath -> 2-letter ISO code
     val steamGridDbApiKey: String = "",
     val customRomsSteamPath: String = "",
     val customEsDeDirPath: String = "",
     val customMediaDirPath: String = ""
 ) {
+    fun regionFor(relativePath: String): String {
+        return SteamRegions.normalize(perGameRegions[relativePath])
+            ?: SteamRegions.normalize(defaultRegion)
+            ?: SteamRegions.DEFAULT_CODE
+    }
+
+    /**
+     * When a game has an explicit per-game region override (e.g. JP, CN, DE), switch both
+     * artwork and metadata language to that region's Steam language; otherwise use global Settings language.
+     */
+    fun languageFor(relativePath: String): String {
+        val customRegion = SteamRegions.normalize(perGameRegions[relativePath])
+        return if (customRegion != null) {
+            SteamRegions.languageForRegion(customRegion) ?: language
+        } else {
+            language
+        }
+    }
+
+    fun hasCustomRegion(relativePath: String): Boolean {
+        return SteamRegions.normalize(perGameRegions[relativePath]) != null
+    }
+
     fun enabledMediaTypes(): Set<MediaType> = buildSet {
         if (scrapeCovers) add(MediaType.COVER)
         if (scrapeMarquees) add(MediaType.MARQUEE)

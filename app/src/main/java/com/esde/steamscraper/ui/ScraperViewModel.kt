@@ -217,6 +217,14 @@ class ScraperViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefsRepo.setLanguage(language) }
     }
 
+    fun updateDefaultRegion(regionCode: String) {
+        viewModelScope.launch { prefsRepo.setDefaultRegion(regionCode) }
+    }
+
+    fun setGameRegion(relativePath: String, regionCode: String?) {
+        viewModelScope.launch { prefsRepo.setGameRegion(relativePath, regionCode) }
+    }
+
     fun updateSteamGridDbApiKey(key: String) {
         viewModelScope.launch { prefsRepo.setSteamGridDbApiKey(key) }
     }

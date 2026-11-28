@@ -61,7 +61,7 @@ class SteamApiClient(
                 for (item in items) {
                     val itemAppId = item.appid ?: item.id ?: continue
                     if (item.success != null && item.success != 1) continue
-                    val mapped = mapStoreItem(itemAppId, item)
+                    val mapped = mapStoreItem(itemAppId, item, language)
                     if (mapped != null) {
                         result[itemAppId] = mapped
                     }
@@ -73,13 +73,15 @@ class SteamApiClient(
 
     suspend fun fetchOfficialGenres(
         appId: Long,
-        language: String = "english"
+        language: String = "english",
+        countryCode: String = "US"
     ): String? = withContext(Dispatchers.IO) {
         val url = "$storeBaseUrl/api/appdetails".toHttpUrl()
             .newBuilder()
             .addQueryParameter("appids", appId.toString())
             .addQueryParameter("filters", "genres")
             .addQueryParameter("l", language)
+            .addQueryParameter("cc", countryCode)
             .build()
 
         val request = Request.Builder()
@@ -121,7 +123,11 @@ class SteamApiClient(
         null
     }
 
-    internal fun mapStoreItem(appId: Long, item: StoreItemDto): SteamGameMetadata? {
+    internal fun mapStoreItem(
+        appId: Long,
+        item: StoreItemDto,
+        language: String = "english"
+    ): SteamGameMetadata? {
         val title = item.name?.trim()?.takeIf { it.isNotEmpty() } ?: return null
 
         val description = item.basicInfo?.shortDescription
@@ -154,7 +160,7 @@ class SteamApiClient(
         val fallbackGenre = mapTagIdsToGenres(item.tagids)
         val players = mapPlayerCategories(item.categories?.supportedPlayerCategoryIds.orEmpty())
 
-        val mediaCandidates = buildMediaCandidates(appId, item)
+        val mediaCandidates = buildMediaCandidates(appId, item, language)
 
         val firstTrailer = item.trailers?.highlights?.firstOrNull()
         val adaptiveHlsUrl = firstTrailer?.adaptiveTrailers
@@ -184,8 +190,10 @@ class SteamApiClient(
 
     private fun buildMediaCandidates(
         appId: Long,
-        item: StoreItemDto
+        item: StoreItemDto,
+        language: String
     ): Map<MediaType, List<AssetCandidate>> {
+        val cleanLang = language.trim().lowercase().ifEmpty { "english" }
         val assets = item.assets
         val urlFormat = assets?.assetUrlFormat?.takeIf { it.contains(FILENAME_TOKEN) }
             ?: "steam/apps/$appId/$FILENAME_TOKEN"
@@ -212,17 +220,25 @@ class SteamApiClient(
             resolveAssetUrl(assets?.libraryCapsule)?.let {
                 add(AssetCandidate(it, extensionFromFilename(assets?.libraryCapsule, "jpg")))
             }
+            if (cleanLang != "english") {
+                add(AssetCandidate("$assetCdnBaseUrl/steam/apps/$appId/library_600x900_${cleanLang}_2x.jpg", "jpg"))
+                add(AssetCandidate("$assetCdnBaseUrl/steam/apps/$appId/library_600x900_${cleanLang}.jpg", "jpg"))
+            }
             // Fallback static paths if assets block omitted library_capsule
             add(AssetCandidate("$assetCdnBaseUrl/steam/apps/$appId/library_600x900_2x.jpg", "jpg"))
             add(AssetCandidate("$assetCdnBaseUrl/steam/apps/$appId/library_600x900.jpg", "jpg"))
         }.distinctBy { it.url }
         map[MediaType.COVER] = coverCandidates
 
-        // Logos / Marquees (transparent PNG)
-        val marqueeCandidates = listOf(
-            AssetCandidate("$assetCdnBaseUrl/steam/apps/$appId/logo_2x.png", "png"),
-            AssetCandidate("$assetCdnBaseUrl/steam/apps/$appId/logo.png", "png")
-        )
+        // Logos / Marquees (transparent PNG; try localized logo first for non-English regions)
+        val marqueeCandidates = buildList {
+            if (cleanLang != "english") {
+                add(AssetCandidate("$assetCdnBaseUrl/steam/apps/$appId/logo_${cleanLang}_2x.png", "png"))
+                add(AssetCandidate("$assetCdnBaseUrl/steam/apps/$appId/logo_${cleanLang}.png", "png"))
+            }
+            add(AssetCandidate("$assetCdnBaseUrl/steam/apps/$appId/logo_2x.png", "png"))
+            add(AssetCandidate("$assetCdnBaseUrl/steam/apps/$appId/logo.png", "png"))
+        }.distinctBy { it.url }
         map[MediaType.MARQUEE] = marqueeCandidates
 
         // Screenshots (first store screenshot)
