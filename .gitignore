@@ -1,0 +1,17 @@
+# Gradle & Android build outputs
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+.DS_Store
+captures/
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+
+# Keep resources/ reference APK untracked if desired, do not delete it
+resources/*.apk
